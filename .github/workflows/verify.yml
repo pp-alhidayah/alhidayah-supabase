@@ -1,0 +1,51 @@
+name: Verify Pondok migration
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+      - name: Static migration preflight
+        run: npm run preflight:static
+      - name: PostgreSQL adapter isolated tests
+        run: npm run test:pg-adapter
+      - name: Frontend typecheck
+        run: npm run lint
+      - name: Backend typecheck
+        run: npm run lint:server
+      - name: Frontend and business logic tests
+        run: npm test
+      - name: Backend tests
+        run: npm run test:server
+      - name: Production build
+        run: npm run build
+      - name: Upload production build
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pondok-dist
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
