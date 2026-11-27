@@ -88,3 +88,4 @@ Port backend PostgreSQL dan Netlify Functions sedang disiapkan pada paket ini. L
 
 
 **Keamanan setup produksi:** atur `INITIAL_SETUP_SECRET` (minimal 32 karakter) di environment Netlify sebelum deployment. Kode ini dimasukkan pada halaman pembuatan Super Admin pertama dan tidak boleh ditaruh di source code atau dikirim lewat chat.
+# alhidayah-supabase
