@@ -336,17 +336,45 @@ async function sesuaikanTarifDiServer(nilai: Record<string, any>): Promise<void>
     const kategoriById = new Map<string, string>();
     (santriRows as Rows).forEach((s) => kategoriById.set(String(s.id), String(s.kategori)));
 
-    const waiverRows = await conn.query('SELECT * FROM keringanan_syahriyah');
-    const waivers = waiverRows as Rows;
-    const matrixRows = await conn.query('SELECT id, santri_id, tahun, bulan, total_dibayar FROM syahriyah_bulan');
+    const waiverRows = (await conn.query('SELECT * FROM keringanan_syahriyah')) as Rows;
+    const archiveRows = (await conn.query(
+      "SELECT * FROM arsip_tarif WHERE status IN ('Diarsipkan', 'Dijadwalkan') ORDER BY periode_mulai DESC"
+    )) as Rows;
 
-    for (const row of matrixRows as Rows) {
+    // Sama dengan getTarifForPeriod pada service asli: tarif terjadwal
+    // mengalahkan tarif aktif, lalu arsip dipakai untuk periode lampau.
+    const tarifUntukPeriode = (ym: string): Record<string, any> => {
+      const scheduled = archiveRows
+        .filter((row) => row.status === 'Dijadwalkan')
+        .sort((a, b) => String(b.periode_mulai).localeCompare(String(a.periode_mulai)));
+      const jadwal = scheduled.find((row) => ym >= String(row.periode_mulai));
+      if (jadwal) return jadwal;
+      if (ym >= periodeMulai) return nilai;
+      const arsip = archiveRows
+        .filter((row) => row.status === 'Diarsipkan')
+        .sort((a, b) => String(b.periode_mulai).localeCompare(String(a.periode_mulai)))
+        .find((row) =>
+          ym >= String(row.periode_mulai) &&
+          Boolean(row.periode_selesai) &&
+          ym <= String(row.periode_selesai)
+        );
+      return arsip || nilai;
+    };
+
+    const matrixRows = (await conn.query(
+      'SELECT id, santri_id, tahun, bulan, total_dibayar, status FROM syahriyah_bulan'
+    )) as Rows;
+
+    for (const row of matrixRows) {
       const ym = `${String(row.tahun)}-${String(row.bulan).padStart(2, '0')}`;
       if (ym < periodeMulai) continue;
+      // Nominal periode yang sudah pernah dibayar atau sudah lunas tetap terkunci.
+      if (Number(row.total_dibayar) > 0 || row.status === 'Lunas') continue;
       const kategori = kategoriById.get(String(row.santri_id)) || 'Mukim';
       if (kategori === 'Kilatan') continue;
-      const tarif = Number(kategori === 'Nduduk' ? nilai.syahriyah_nduduk : nilai.syahriyah_mukim) || 0;
-      const waiver = waivers.find(
+      const tarifConfig = tarifUntukPeriode(ym);
+      const tarif = Number(kategori === 'Nduduk' ? tarifConfig.syahriyah_nduduk : tarifConfig.syahriyah_mukim) || 0;
+      const waiver = waiverRows.find(
         (w) =>
           String(w.santri_id) === String(row.santri_id) &&
           Number(w.tahun) === Number(row.tahun) &&
@@ -360,11 +388,32 @@ async function sesuaikanTarifDiServer(nilai: Record<string, any>): Promise<void>
         potongan = jenis === 'penuh' ? tarif : jenis === 'setengah' ? Math.round(tarif / 2) : Math.min(nominal, tarif);
       }
       const tagihan = Math.max(0, tarif - potongan);
-      const dibayar = Number(row.total_dibayar) || 0;
-      const status = tagihan === 0 || dibayar >= tagihan ? 'Lunas' : dibayar > 0 ? 'Sebagian' : 'Belum';
+      const status = tagihan === 0 ? 'Lunas' : 'Belum';
       await conn.execute(
         'UPDATE syahriyah_bulan SET nominal_tagihan = ?, status = ?, keringanan = ? WHERE id = ?',
-        [tagihan, status, potongan > 0 ? 1 : 0, row.id]
+        [tagihan, status, potongan > 0, row.id]
+      );
+    }
+
+    const eventMonth: Record<string, number> = {
+      Romadhon: 3,
+      Dzulhijjah: 6,
+      Maulid: 9,
+      'Jumadil Ula': 11,
+    };
+    const kilatanRows = (await conn.query(
+      'SELECT id, tahun, event, total_dibayar FROM kilatan_bulan'
+    )) as Rows;
+    for (const row of kilatanRows) {
+      if (Number(row.total_dibayar) > 0) continue;
+      const bulan = eventMonth[String(row.event)] || 1;
+      const ym = `${String(row.tahun)}-${String(bulan).padStart(2, '0')}`;
+      if (ym < periodeMulai) continue;
+      const tarifConfig = tarifUntukPeriode(ym);
+      const nominal = Number(tarifConfig.event_kilatan) || 0;
+      await conn.execute(
+        "UPDATE kilatan_bulan SET nominal_tagihan = ?, status = 'Belum' WHERE id = ?",
+        [nominal, row.id]
       );
     }
   });
