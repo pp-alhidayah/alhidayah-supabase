@@ -394,10 +394,10 @@ pembayaranRoutes.post(
           throw badRequest(`Event ${item.event} ${item.tahun} terjadi sebelum santri masuk`);
         }
         const bulan = { Romadhon: 3, Dzulhijjah: 6, Maulid: 9, 'Jumadil Ula': 11 }[item.event] || 1;
-        if (
-          (periods.length && isBulanGapNonaktif(periods, item.tahun, bulan)) ||
-          isAfterKeluar(santri.tanggal_keluar ? String(santri.tanggal_keluar) : undefined, item.tahun, bulan)
-        ) {
+        const tidakAktifPadaEvent = periods.length
+          ? isBulanGapNonaktif(periods, item.tahun, bulan)
+          : isAfterKeluar(santri.tanggal_keluar ? String(santri.tanggal_keluar) : undefined, item.tahun, bulan);
+        if (tidakAktifPadaEvent) {
           throw badRequest(`Event ${item.event} ${item.tahun} tidak ditagihkan untuk santri ini`);
         }
         const matrix = await rowsFrom(
