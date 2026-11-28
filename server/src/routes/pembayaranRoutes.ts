@@ -141,13 +141,12 @@ async function ensureSyahriyahYear(
   );
   const existing = await rowsFrom(
     conn,
-    'SELECT bulan FROM syahriyah_bulan WHERE santri_id = ? AND tahun = ? FOR UPDATE',
+    'SELECT bulan, total_dibayar, status FROM syahriyah_bulan WHERE santri_id = ? AND tahun = ? ORDER BY bulan FOR UPDATE',
     [santriId, tahun]
   );
-  const existingMonths = new Set(existing.map((row) => Number(row.bulan)));
+  const existingByMonth = new Map(existing.map((row) => [Number(row.bulan), row]));
 
   for (let bulan = 1; bulan <= 12; bulan += 1) {
-    if (existingMonths.has(bulan)) continue;
     const ym = `${tahun}-${String(bulan).padStart(2, '0')}`;
     const tarifConfig = tarifUntukPeriode(config, ym);
     const tarif = Number(kategori === 'Nduduk' ? tarifConfig.syahriyah_nduduk : tarifConfig.syahriyah_mukim) || 0;
@@ -156,14 +155,27 @@ async function ensureSyahriyahYear(
     );
     const potongan = potonganUntukBulan(waiver, tarif);
     const nominalTagihan = Math.max(0, tarif - potongan);
+    const current = existingByMonth.get(bulan);
+
+    // Keep paid months and already-lunas (including full-waiver) months
+    // locked, exactly as getSyahriyahMatrix does in the original service.
+    if (current && (Number(current.total_dibayar) > 0 || current.status === Status.Lunas)) continue;
+
     const status = nominalTagihan === 0 ? Status.Lunas : Status.Belum;
-    await conn.execute(
-      `INSERT INTO syahriyah_bulan
-       (id, santri_id, tahun, bulan, nominal_tagihan, total_dibayar, status, keringanan)
-       VALUES (?, ?, ?, ?, ?, 0, ?, ?)
-       ON CONFLICT (santri_id, tahun, bulan) DO NOTHING`,
-      [newId('sb'), santriId, tahun, bulan, nominalTagihan, status, potongan > 0]
-    );
+    if (current) {
+      await conn.execute(
+        'UPDATE syahriyah_bulan SET nominal_tagihan = ?, status = ?, keringanan = ? WHERE santri_id = ? AND tahun = ? AND bulan = ?',
+        [nominalTagihan, status, potongan > 0, santriId, tahun, bulan]
+      );
+    } else {
+      await conn.execute(
+        `INSERT INTO syahriyah_bulan
+         (id, santri_id, tahun, bulan, nominal_tagihan, total_dibayar, status, keringanan)
+         VALUES (?, ?, ?, ?, ?, 0, ?, ?)
+         ON CONFLICT (santri_id, tahun, bulan) DO NOTHING`,
+        [newId('sb'), santriId, tahun, bulan, nominalTagihan, status, potongan > 0]
+      );
+    }
   }
 }
 
