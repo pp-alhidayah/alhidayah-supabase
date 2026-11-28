@@ -548,18 +548,26 @@ pembayaranRoutes.post(
       }
 
       const id = newId('iur');
+      const periodeLabel =
+        master[0].jenis_periode === 'bulanan'
+          ? periodeBulan
+          : master[0].jenis_periode === 'tahunan'
+            ? String(periodeTahun)
+            : 'sekali';
+      const keteranganKas = `Iuran ${String(master[0].nama)} — ${namaPembayar} (${periodeLabel})${keterangan ? ` — ${keterangan}` : ''}`;
+
       await conn.execute(
         `INSERT INTO iuran_pembayaran
-         (id, iuran_id, tipe_pembayar, santri_id, nama_pembayar, periode_bulan, periode_tahun, nominal, tanggal_bayar, metode, keterangan, kas_id, created_at, created_by)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NOW(), ?)`,
-        [id, iuranId, tipePembayar, santriId, namaPembayar, periodeBulan, periodeTahun, nominal, tanggalBayar, metode, keterangan || null, req.user?.id ?? null]
+         (id, iuran_id, iuran_nama, tipe_pembayar, santri_id, nama_pembayar, periode_bulan, periode_tahun, nominal, tanggal_bayar, metode, keterangan, kas_id, created_at, created_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NOW(), ?)`,
+        [id, iuranId, String(master[0].nama), tipePembayar, santriId, namaPembayar, periodeBulan, periodeTahun, nominal, tanggalBayar, metode, keterangan || null, req.user?.id ?? null]
       );
 
       const kasId = newId('k');
       await conn.execute(
         `INSERT INTO buku_kas (id, tanggal, jenis, kategori_nama, nominal, keterangan, sumber_modul, sumber_ref_id, created_at, created_by)
          VALUES (?, ?, 'Pemasukan', 'Iuran', ?, ?, 'iuran', ?, NOW(), ?)`,
-        [kasId, tanggalBayar, nominal, keterangan || null, id, req.user?.id ?? null]
+        [kasId, tanggalBayar, nominal, keteranganKas, id, req.user?.id ?? null]
       );
       await conn.execute('UPDATE iuran_pembayaran SET kas_id = ? WHERE id = ?', [kasId, id]);
 
