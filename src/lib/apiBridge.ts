@@ -260,8 +260,10 @@ export async function installApiBridge(): Promise<void> {
       await post(`/api/pembayaran/iuran/${id}/batalkan`);
       await syncFromApi();
     },
-    async getIuranTambahan() {
-      return localList<IuranTambahanList[number]>('al_hidayah_iuran_tambahan');
+    async getIuranTambahan(tipe?: 'Syahriyah' | 'Kilatan' | 'Keduanya') {
+      const items = localList<IuranTambahanList[number]>('al_hidayah_iuran_tambahan');
+      if (!tipe) return items;
+      return items.filter((item) => item.tipe === tipe || item.tipe === 'Keduanya' || !item.tipe);
     },
     async saveIuranTambahan(list: IuranTambahanList) {
       await tulisDanSinkron('/api/master/iuran-tambahan/replace', { list }, 'PUT');
