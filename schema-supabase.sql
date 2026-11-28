@@ -214,6 +214,13 @@ CREATE TABLE IF NOT EXISTS iuran_tambahan (
   nominal BIGINT NOT NULL
 );
 
+-- Default additional payment options from the original application.
+INSERT INTO iuran_tambahan (id, nama, tipe, nominal)
+VALUES
+  ('iur-1', 'Seragam', 'Keduanya', 50000),
+  ('iur-2', 'Kitab', 'Keduanya', 35000)
+ON CONFLICT (id) DO NOTHING;
+
 CREATE TABLE IF NOT EXISTS kuitansi_counter (
   tahun         SMALLINT PRIMARY KEY,
   nilai_counter BIGINT NOT NULL DEFAULT 0,
