@@ -225,7 +225,7 @@ kas.use(
     searchFields: ['keterangan', 'kategori_nama'],
     filterFields: ['jenis', 'kategori_nama'],
     orderBy: '`tanggal` DESC',
-    hasUpdatedAt: true,
+    hasCreatedAt: true,
     auditModul: 'Kas',
     writeRoles: WRITE_ROLES,
   })
