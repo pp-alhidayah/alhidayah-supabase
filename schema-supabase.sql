@@ -189,6 +189,7 @@ CREATE TABLE IF NOT EXISTS master_iuran (
 CREATE TABLE IF NOT EXISTS iuran_pembayaran (
   id             VARCHAR(36) PRIMARY KEY,
   iuran_id       VARCHAR(36) NOT NULL,
+  iuran_nama     VARCHAR(150) NULL,
   tipe_pembayar  TEXT CHECK (tipe_pembayar IN ('santri','umum')) NOT NULL,
   santri_id      VARCHAR(36) NULL,
   nama_pembayar  VARCHAR(150) NOT NULL,
