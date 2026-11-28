@@ -246,6 +246,7 @@ pendaftaran.use(
     searchFields: ['nama_calon', 'nama_wali', 'no_hp_santri', 'no_hp_wali'],
     filterFields: ['status', 'kategori'],
     orderBy: '`created_at` DESC',
+    hasCreatedAt: true,
     auditModul: 'Pendaftaran',
     writeRoles: WRITE_ROLES,
   })
