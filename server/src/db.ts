@@ -5,16 +5,27 @@ import { isProduction } from './config';
 const connectionString = process.env.DATABASE_URL;
 if (isProduction && !connectionString) throw new Error('DATABASE_URL wajib diatur di Netlify Environment Variables');
 
+// pg-connection-string applies SSL query parameters from DATABASE_URL after
+// the explicit Pool options. Remove them so the TLS policy below is authoritative.
+function getPoolConnectionString(value: string | undefined): string | undefined {
+  if (!value) return undefined;
+  const url = new URL(value);
+  for (const key of ['sslmode', 'ssl', 'sslcert', 'sslkey', 'sslrootcert']) {
+    url.searchParams.delete(key);
+  }
+  return url.toString();
+}
+const poolConnectionString = getPoolConnectionString(connectionString);
+
 export const pool = new Pool({
-  connectionString,
+  connectionString: poolConnectionString,
   host: connectionString ? undefined : process.env.PGHOST,
   port: connectionString ? undefined : Number(process.env.PGPORT || 5432),
   user: connectionString ? undefined : process.env.PGUSER,
   password: connectionString ? undefined : process.env.PGPASSWORD,
   database: connectionString ? undefined : process.env.PGDATABASE,
-  // Keep TLS certificate verification enabled for Supabase connections.
-  // Supabase Transaction Pooler uses TLS; sslmode=require encrypts the connection.
-  // The pooler's certificate chain is not accepted by the default Node trust store.
+  // Encrypt production database traffic. Certificate verification is temporarily
+  // disabled for the Supabase pooler chain; replace with a trusted CA when available.
   ssl: isProduction ? { rejectUnauthorized: false } : undefined,
   max: Number(process.env.PG_POOL_MAX || 5),
   idleTimeoutMillis: 10_000,
