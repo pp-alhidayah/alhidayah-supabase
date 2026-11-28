@@ -153,7 +153,7 @@ masterRoutes.post('/santri/import', requireAuth, requireRole(...WRITE_ROLES), as
         const [maxRow] = await conn.query(
           'SELECT nis FROM santri WHERE nis LIKE ? ORDER BY nis DESC LIMIT 1',
           [`${year}%`]
-        ) as [Array<{ nis: string }>, unknown];
+        ) as [Array<{ nis: string }>];
         const seq = maxRow[0] ? Number(maxRow[0].nis.slice(year.length)) + 1 : 1;
         nis = `${year}${String(seq).padStart(3, '0')}`;
       }
