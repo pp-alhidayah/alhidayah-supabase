@@ -26,6 +26,7 @@ export const pembayaranRoutes = Router();
 const KATEGORI_EVENT = ['Jumadil Ula', 'Maulid', 'Romadhon', 'Dzulhijjah'] as const;
 const METODE = ['Tunai', 'Transfer', 'Lainnya'] as const;
 const JENIS = ['Penuh', 'Sebagian'] as const;
+const BULAN_SINGKAT = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Ags', 'Sep', 'Okt', 'Nov', 'Des'];
 
 const Status = {
   Lunas: 'Lunas',
@@ -307,10 +308,16 @@ pembayaranRoutes.post(
       );
 
       const kasId = newId('k');
+      const ringkasanBulan = items
+        .map((item) => `${BULAN_SINGKAT[item.bulan - 1]} ${item.tahun}`)
+        .join(', ');
+      let kasKeterangan = `Syahriyah ${String(santri.nama)} (${ringkasanBulan})`;
+      if (tambahan.length) kasKeterangan += ` + ${tambahan.map((item) => item.nama).join(', ')}`;
+      if (keterangan) kasKeterangan += ` (${keterangan})`;
       await conn.execute(
         `INSERT INTO buku_kas (id, tanggal, jenis, kategori_nama, nominal, keterangan, sumber_modul, sumber_ref_id, created_at, created_by)
          VALUES (?, ?, 'Pemasukan', 'Syahriyah', ?, ?, 'syahriyah', ?, NOW(), ?)`,
-        [kasId, tanggalBayar, total, keterangan || null, id, req.user?.id ?? null]
+        [kasId, tanggalBayar, total, kasKeterangan, id, req.user?.id ?? null]
       );
       await conn.execute('UPDATE transaksi_syahriyah SET kas_id = ? WHERE id = ?', [kasId, id]);
 
@@ -435,10 +442,14 @@ pembayaranRoutes.post(
       );
 
       const kasId = newId('k');
+      const ringkasanEvent = items.map((item) => `${item.event} ${item.tahun}`).join(', ');
+      let kasKeterangan = `Kilatan ${String(santri.nama)} (${ringkasanEvent})`;
+      if (tambahan.length) kasKeterangan += ` + ${tambahan.map((item) => item.nama).join(', ')}`;
+      if (keterangan) kasKeterangan += ` (${keterangan})`;
       await conn.execute(
         `INSERT INTO buku_kas (id, tanggal, jenis, kategori_nama, nominal, keterangan, sumber_modul, sumber_ref_id, created_at, created_by)
          VALUES (?, ?, 'Pemasukan', 'Kilatan', ?, ?, 'kilatan', ?, NOW(), ?)`,
-        [kasId, tanggalBayar, total, keterangan || null, id, req.user?.id ?? null]
+        [kasId, tanggalBayar, total, kasKeterangan, id, req.user?.id ?? null]
       );
       await conn.execute('UPDATE transaksi_kilatan SET kas_id = ? WHERE id = ?', [kasId, id]);
 
