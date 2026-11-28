@@ -1,6 +1,6 @@
 const { readFile, readdir } = require('node:fs/promises');
 const path = require('node:path');
-const ts = require('typescript');
+const esbuild = require('esbuild');
 
 async function main() {
 const roots = ['src', 'server/src', 'netlify'];
@@ -16,19 +16,16 @@ for (const root of roots) await walk(root);
 let syntaxErrors = 0;
 for (const file of files) {
   const source = await readFile(file, 'utf8');
-  // TypeScript 7's compiler API no longer exposes every legacy enum on the
-  // CommonJS namespace. Keep the stable numeric enum values as fallbacks.
-  const kind = file.endsWith('.tsx')
-    ? (ts.ScriptKind?.TSX ?? 4)
-    : (ts.ScriptKind?.TS ?? 3);
-  const target = ts.ScriptTarget?.Latest ?? 99;
-  const parsed = ts.createSourceFile(file, source, target, true, kind);
-  for (const diagnostic of parsed.parseDiagnostics) {
+  try {
+    // esbuild parses TypeScript/TSX without relying on TypeScript compiler internals.
+    esbuild.transformSync(source, {
+      loader: file.endsWith('.tsx') ? 'tsx' : 'ts',
+      target: 'esnext',
+      logLevel: 'silent',
+    });
+  } catch (error) {
     syntaxErrors += 1;
-    const message = typeof ts.flattenDiagnosticMessageText === 'function'
-      ? ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n')
-      : String(diagnostic.messageText);
-    console.error(`${file}: ${message}`);
+    console.error(`${file}: ${error.message}`);
   }
 }
 
