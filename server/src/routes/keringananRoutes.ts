@@ -240,14 +240,15 @@ keringananRoutes.delete(
         for (let bulan = baruSelesai + 1; bulan <= selesai; bulan += 1) {
           const matrixList = await rowsOf(
             conn,
-            'SELECT id, total_dibayar FROM syahriyah_bulan WHERE santri_id = ? AND tahun = ? AND bulan = ?',
+            'SELECT id, total_dibayar, status FROM syahriyah_bulan WHERE santri_id = ? AND tahun = ? AND bulan = ?',
             [waiver.santri_id, waiver.tahun, bulan]
           );
           const matrix = matrixList[0];
           if (!matrix) continue;
-          const dibayar = Number(matrix.total_dibayar);
+          // Paid and already-lunas periods remain locked, matching waiverService.hapus.
+          if (Number(matrix.total_dibayar) > 0 || matrix.status === 'Lunas') continue;
           const tarif = await tarifSyahriyah(kategori, Number(waiver.tahun), bulan);
-          const status = dibayar > 0 && dibayar >= tarif ? 'Lunas' : dibayar > 0 ? 'Sebagian' : 'Belum';
+          const status = tarif === 0 ? 'Lunas' : 'Belum';
           await conn.execute(
             'UPDATE syahriyah_bulan SET nominal_tagihan = ?, status = ?, keringanan = 0 WHERE id = ?',
             [tarif, status, matrix.id]
