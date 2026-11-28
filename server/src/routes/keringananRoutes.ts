@@ -224,20 +224,25 @@ keringananRoutes.delete(
       const cutInput = Number(req.body?.dariBulan);
       const baruSelesai = Number.isInteger(cutInput) ? cutInput - 1 : mulai - 1;
 
-      if (baruSelesai < mulai || baruSelesai >= selesai) {
-        // Belum mulai / sudah berakhir: hapus record tanpa menyentuh
-        // nominal & status bulan lunas (harga mati tetap keringanan).
+      if (baruSelesai >= selesai) {
+        // Periode sudah berakhir: pertahankan nominal historis yang telah berlaku.
         await conn.execute('DELETE FROM keringanan_syahriyah WHERE id = ?', [waiver.id]);
       } else {
-        // Potong periode: bulan setelah pembatalan kembali ke tarif penuh;
-        // bulan lunas sebelumnya tetap terikat keringanan (harga mati).
-        await conn.execute(
-          'UPDATE keringanan_syahriyah SET bulan_selesai = ? WHERE id = ?',
-          [baruSelesai, waiver.id]
-        );
+        const mulaiPemulihan = baruSelesai < mulai ? mulai : baruSelesai + 1;
+        if (baruSelesai < mulai) {
+          // Keringanan dibatalkan sebelum mulai: hapus dan pulihkan bulan yang belum terkunci.
+          await conn.execute('DELETE FROM keringanan_syahriyah WHERE id = ?', [waiver.id]);
+        } else {
+          // Potong periode; bulan sebelumnya tetap menggunakan keringanan.
+          await conn.execute(
+            'UPDATE keringanan_syahriyah SET bulan_selesai = ? WHERE id = ?',
+            [baruSelesai, waiver.id]
+          );
+        }
+
         const santriRows = await rowsOf(conn, 'SELECT kategori FROM santri WHERE id = ?', [waiver.santri_id]);
         const kategori = santriRows[0]?.kategori || 'Mukim';
-        for (let bulan = baruSelesai + 1; bulan <= selesai; bulan += 1) {
+        for (let bulan = mulaiPemulihan; bulan <= selesai; bulan += 1) {
           const matrixList = await rowsOf(
             conn,
             'SELECT id, total_dibayar, status FROM syahriyah_bulan WHERE santri_id = ? AND tahun = ? AND bulan = ?',
