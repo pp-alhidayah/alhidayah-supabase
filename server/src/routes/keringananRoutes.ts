@@ -10,21 +10,48 @@ import { requireOneOf, requireText } from '../validation';
 async function tarifSyahriyah(kategori: string, tahun: number, bulan: number): Promise<number> {
   const ym = `${tahun}-${String(bulan).padStart(2, '0')}`;
   const settings = await query<Rows>("SELECT nilai FROM pengaturan WHERE kunci = 'tarif'");
-  const nilai = settings[0]
-    ? typeof settings[0].nilai === 'string'
-      ? JSON.parse(settings[0].nilai)
-      : settings[0].nilai
-    : {};
-  let berlaku = nilai as Record<string, any>;
-  if (ym < String(berlaku.periode_mulai || `${tahun}-01`)) {
-    const arsip = await query<Rows>(
-      "SELECT * FROM arsip_tarif WHERE status = 'Diarsipkan' ORDER BY periode_mulai DESC"
-    );
-    const cocok = arsip.find(
-      (a) => ym >= String(a.periode_mulai) && (!a.periode_selesai || ym <= String(a.periode_selesai))
-    );
-    if (cocok) berlaku = cocok as Record<string, any>;
+  let active: Record<string, any> = {
+    syahriyah_mukim: 150000,
+    syahriyah_nduduk: 100000,
+    syahriyah_kilatan: 0,
+    event_kilatan: 50000,
+    periode_mulai: `${new Date().getFullYear()}-01`,
+  };
+  if (settings[0]?.nilai) {
+    const value = settings[0].nilai;
+    try {
+      active = typeof value === 'string' ? JSON.parse(value) : value;
+    } catch {
+      throw badRequest('Pengaturan tarif tidak dapat dibaca');
+    }
   }
+
+  const archives = await query<Rows>(
+    "SELECT * FROM arsip_tarif WHERE status IN ('Diarsipkan', 'Dijadwalkan') ORDER BY periode_mulai DESC"
+  );
+  const scheduled = archives
+    .filter((row) => row.status === 'Dijadwalkan')
+    .sort((a, b) => String(b.periode_mulai).localeCompare(String(a.periode_mulai)));
+  let berlaku: Record<string, any> | undefined = scheduled.find(
+    (row) => ym >= String(row.periode_mulai)
+  );
+
+  if (!berlaku) {
+    const activeStart = String(active.periode_mulai || `${new Date().getFullYear()}-01`);
+    if (ym >= activeStart) {
+      berlaku = active;
+    } else {
+      berlaku = archives
+        .filter((row) => row.status === 'Diarsipkan')
+        .sort((a, b) => String(b.periode_mulai).localeCompare(String(a.periode_mulai)))
+        .find((row) =>
+          ym >= String(row.periode_mulai) &&
+          Boolean(row.periode_selesai) &&
+          ym <= String(row.periode_selesai)
+        ) || active;
+    }
+  }
+
   return Number(kategori === 'Nduduk' ? berlaku.syahriyah_nduduk : berlaku.syahriyah_mukim) || 0;
 }
 
