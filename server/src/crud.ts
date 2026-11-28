@@ -87,10 +87,16 @@ export function crudRouter(options: CrudOptions): Router {
       const id = typeof body.id === 'string' && body.id ? body.id : newId(options.prefix);
       const columns = ['id', ...Object.keys(body).filter((key) => key !== 'id')];
       const values = [id, ...columns.slice(1).map((key) => body[key])];
-      const placeholders = columns.map(() => '?').join(', ');
+      const expressions = columns.map(() => '?');
+      // Tabel dengan updated_at juga mengisi created_at saat data baru dibuat.
+      // Timestamp dibuat di server, bukan bergantung pada payload dari browser.
+      if (options.hasUpdatedAt) {
+        columns.push('created_at', 'updated_at');
+        expressions.push('NOW()', 'NOW()');
+      }
 
       await execute(
-        `INSERT INTO \`${options.table}\` (${columns.map((c) => `\`${c}\``).join(', ')}) VALUES (${placeholders})`,
+        `INSERT INTO \`${options.table}\` (${columns.map((c) => `\`${c}\``).join(', ')}) VALUES (${expressions.join(', ')})`,
         values
       );
 
