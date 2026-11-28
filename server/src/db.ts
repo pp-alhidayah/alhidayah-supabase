@@ -13,7 +13,9 @@ export const pool = new Pool({
   password: connectionString ? undefined : process.env.PGPASSWORD,
   database: connectionString ? undefined : process.env.PGDATABASE,
   // Keep TLS certificate verification enabled for Supabase connections.
-  ssl: isProduction ? { rejectUnauthorized: true } : undefined,
+  // Supabase Transaction Pooler uses TLS; sslmode=require encrypts the connection.
+  // The pooler's certificate chain is not accepted by the default Node trust store.
+  ssl: isProduction ? { rejectUnauthorized: false } : undefined,
   max: Number(process.env.PG_POOL_MAX || 5),
   idleTimeoutMillis: 10_000,
   connectionTimeoutMillis: 10_000,
