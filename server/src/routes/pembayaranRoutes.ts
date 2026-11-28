@@ -63,6 +63,144 @@ async function loadPeriods(conn: DBConnection, santriId: string): Promise<Array<
   }));
 }
 
+type TarifConfig = {
+  active: Record<string, any>;
+  archives: Row[];
+};
+
+async function loadTarifConfig(conn: DBConnection): Promise<TarifConfig> {
+  const settings = await rowsFrom(conn, "SELECT nilai FROM pengaturan WHERE kunci = 'tarif'");
+  let active: Record<string, any> = {
+    syahriyah_mukim: 150000,
+    syahriyah_nduduk: 100000,
+    syahriyah_kilatan: 0,
+    event_kilatan: 50000,
+    periode_mulai: `${new Date().getFullYear()}-01`,
+  };
+  if (settings[0]?.nilai) {
+    const value = settings[0].nilai;
+    try {
+      active = typeof value === 'string' ? JSON.parse(value) : value;
+    } catch {
+      throw badRequest('Pengaturan tarif tidak dapat dibaca');
+    }
+  }
+  const archives = await rowsFrom(
+    conn,
+    "SELECT * FROM arsip_tarif WHERE status IN ('Diarsipkan', 'Dijadwalkan') ORDER BY periode_mulai DESC"
+  );
+  return { active, archives };
+}
+
+function tarifUntukPeriode(config: TarifConfig, yearMonth: string): Record<string, any> {
+  const scheduled = config.archives
+    .filter((row) => row.status === 'Dijadwalkan')
+    .sort((a, b) => String(b.periode_mulai).localeCompare(String(a.periode_mulai)));
+  const scheduledMatch = scheduled.find((row) => yearMonth >= String(row.periode_mulai));
+  if (scheduledMatch) return scheduledMatch;
+
+  const activeStart = String(config.active.periode_mulai || `${new Date().getFullYear()}-01`);
+  if (yearMonth >= activeStart) return config.active;
+
+  const archived = config.archives
+    .filter((row) => row.status === 'Diarsipkan')
+    .sort((a, b) => String(b.periode_mulai).localeCompare(String(a.periode_mulai)));
+  const archiveMatch = archived.find((row) =>
+    yearMonth >= String(row.periode_mulai) &&
+    Boolean(row.periode_selesai) &&
+    yearMonth <= String(row.periode_selesai)
+  );
+  return archiveMatch || config.active;
+}
+
+function potonganUntukBulan(waiver: Row | undefined, tarif: number): number {
+  if (!waiver) return 0;
+  const jenis = String(waiver.jenis || 'kustom');
+  if (jenis === 'penuh') return tarif;
+  if (jenis === 'setengah') return Math.round(tarif / 2);
+  return Math.max(0, Math.min(Number(waiver.nominal_per_bulan) || 0, tarif));
+}
+
+/**
+ * Versi API harus membentuk matriks seperti createEmptySyahriyahYear pada
+ * service asli. Matriks dibuat satu tahun penuh ketika pembayaran pertama
+ * dilakukan, bukan mengharuskan baris sudah ada di database.
+ */
+async function ensureSyahriyahYear(
+  conn: DBConnection,
+  santriId: string,
+  kategori: string,
+  tahun: number
+): Promise<void> {
+  const config = await loadTarifConfig(conn);
+  const waivers = await rowsFrom(
+    conn,
+    'SELECT * FROM keringanan_syahriyah WHERE santri_id = ? AND tahun = ?',
+    [santriId, tahun]
+  );
+  const existing = await rowsFrom(
+    conn,
+    'SELECT bulan FROM syahriyah_bulan WHERE santri_id = ? AND tahun = ? FOR UPDATE',
+    [santriId, tahun]
+  );
+  const existingMonths = new Set(existing.map((row) => Number(row.bulan)));
+
+  for (let bulan = 1; bulan <= 12; bulan += 1) {
+    if (existingMonths.has(bulan)) continue;
+    const ym = `${tahun}-${String(bulan).padStart(2, '0')}`;
+    const tarifConfig = tarifUntukPeriode(config, ym);
+    const tarif = Number(kategori === 'Nduduk' ? tarifConfig.syahriyah_nduduk : tarifConfig.syahriyah_mukim) || 0;
+    const waiver = waivers.find((row) =>
+      Number(row.bulan_mulai) <= bulan && Number(row.bulan_selesai) >= bulan
+    );
+    const potongan = potonganUntukBulan(waiver, tarif);
+    const nominalTagihan = Math.max(0, tarif - potongan);
+    const status = nominalTagihan === 0 ? Status.Lunas : Status.Belum;
+    await conn.execute(
+      `INSERT INTO syahriyah_bulan
+       (id, santri_id, tahun, bulan, nominal_tagihan, total_dibayar, status, keringanan)
+       VALUES (?, ?, ?, ?, ?, 0, ?, ?)
+       ON CONFLICT (santri_id, tahun, bulan) DO NOTHING`,
+      [newId('sb'), santriId, tahun, bulan, nominalTagihan, status, potongan > 0]
+    );
+  }
+}
+
+/** Bentuk empat baris event Kilatan seperti createEmptyKilatanYear pada service asli. */
+async function ensureKilatanYear(
+  conn: DBConnection,
+  santriId: string,
+  tahun: number
+): Promise<void> {
+  const config = await loadTarifConfig(conn);
+  const existing = await rowsFrom(
+    conn,
+    'SELECT event FROM kilatan_bulan WHERE santri_id = ? AND tahun = ? FOR UPDATE',
+    [santriId, tahun]
+  );
+  const existingEvents = new Set(existing.map((row) => String(row.event)));
+  const eventMonths: Record<string, number> = {
+    Romadhon: 3,
+    Dzulhijjah: 6,
+    Maulid: 9,
+    'Jumadil Ula': 11,
+  };
+  for (const event of KATEGORI_EVENT) {
+    if (existingEvents.has(event)) continue;
+    const bulan = eventMonths[event] || 1;
+    const ym = `${tahun}-${String(bulan).padStart(2, '0')}`;
+    const tarifConfig = tarifUntukPeriode(config, ym);
+    const nominalTagihan = Number(tarifConfig.event_kilatan) || 0;
+    await conn.execute(
+      `INSERT INTO kilatan_bulan
+       (id, santri_id, tahun, event, nominal_tagihan, total_dibayar, status)
+       VALUES (?, ?, ?, ?, ?, 0, ?)
+       ON CONFLICT (santri_id, tahun, event) DO NOTHING`,
+      [newId('kb'), santriId, tahun, event, nominalTagihan, nominalTagihan > 0 ? Status.Belum : Status.Lunas]
+    );
+  }
+}
+
 function parseIuranTambahan(value: unknown): Array<{ id: string; nama: string; nominal: number }> {
   if (value === undefined || value === null || value === '') return [];
   if (!Array.isArray(value)) throw badRequest('Iuran tambahan tidak valid');
@@ -124,6 +262,9 @@ pembayaranRoutes.post(
         throw badRequest('Santri kategori Kilatan tidak dikenakan syahriyah bulanan');
       }
       const periods = await loadPeriods(conn, santriId);
+      for (const year of [...new Set(items.map((item) => item.tahun))]) {
+        await ensureSyahriyahYear(conn, santriId, String(santri.kategori), year);
+      }
 
       for (const item of items) {
         if (!isBulanDitagihkan(String(santri.tanggal_masuk), item.tahun, item.bulan, santri.tanggal_keluar ? String(santri.tanggal_keluar) : undefined, periods)) {
@@ -244,6 +385,9 @@ pembayaranRoutes.post(
     const result = await withTransaction(async (conn) => {
       const santri = await loadSantri(conn, santriId);
       const periods = await loadPeriods(conn, santriId);
+      for (const year of [...new Set(items.map((item) => item.tahun))]) {
+        await ensureKilatanYear(conn, santriId, year);
+      }
 
       for (const item of items) {
         if (isBeforeEntryEvent(String(santri.tanggal_masuk), item.tahun, item.event)) {
