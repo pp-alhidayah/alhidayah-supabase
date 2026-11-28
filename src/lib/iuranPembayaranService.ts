@@ -16,7 +16,7 @@ export interface IuranTambahanItem {
   nominal: number;
 }
 
-const DEFAULT_IURAN_TAMBAHAN: IuranTambahanItem[] = [
+export const DEFAULT_IURAN_TAMBAHAN: IuranTambahanItem[] = [
   { id: 'iur-1', nama: 'Seragam', tipe: 'Keduanya', nominal: 50000 },
   { id: 'iur-2', nama: 'Kitab', tipe: 'Keduanya', nominal: 35000 },
 ];
