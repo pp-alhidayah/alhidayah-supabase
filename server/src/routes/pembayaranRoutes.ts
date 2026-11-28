@@ -347,7 +347,9 @@ pembayaranRoutes.post(
     const santriId = tipePembayar === 'santri' ? requireText(req.body?.santri_id, 'Santri') : null;
 
     const result = await withTransaction(async (conn) => {
-      const master = await rowsFrom(conn, 'SELECT * FROM master_iuran WHERE id = ?', [iuranId]);
+      // Lock master iuran so concurrent payments for the same program are
+      // serialized before checking the accumulated amount paid by this payer.
+      const master = await rowsFrom(conn, 'SELECT * FROM master_iuran WHERE id = ? FOR UPDATE', [iuranId]);
       if (!master[0]) throw notFound('Program iuran tidak ditemukan');
       if (master[0].status !== 'Aktif') throw badRequest('Program iuran tidak aktif');
 
@@ -355,12 +357,50 @@ pembayaranRoutes.post(
       let periodeTahun: number | null = null;
       if (master[0].jenis_periode === 'bulanan') {
         const raw = req.body?.periode_bulan;
-        if (typeof raw !== 'string' || !/^\d{4}-\d{2}$/.test(raw)) throw badRequest('Periode bulan wajib diisi (YYYY-MM)');
+        if (typeof raw !== 'string' || !/^\\d{4}-(0[1-9]|1[0-2])$/.test(raw)) {
+          throw badRequest('Periode bulan wajib diisi (YYYY-MM)');
+        }
         periodeBulan = raw;
         periodeTahun = Number(raw.slice(0, 4));
+        if (periodeTahun < 2000) throw badRequest('Periode bulan tidak valid');
       } else if (master[0].jenis_periode === 'tahunan') {
         periodeTahun = Number(req.body?.periode_tahun);
         if (!Number.isInteger(periodeTahun) || periodeTahun < 2000) throw badRequest('Periode tahun wajib diisi');
+      }
+
+      // Mirror the original iuranPembayaranService business rule:
+      // payments are installments, but their accumulated amount may never
+      // exceed the program's default nominal for the same payer + period.
+      const periodeConditions: string[] = [];
+      const periodeParams: unknown[] = [];
+      if (master[0].jenis_periode === 'bulanan') {
+        periodeConditions.push('periode_bulan = ?');
+        periodeParams.push(periodeBulan);
+      } else if (master[0].jenis_periode === 'tahunan') {
+        periodeConditions.push('periode_tahun = ?');
+        periodeParams.push(periodeTahun);
+      }
+
+      const payerCondition = tipePembayar === 'santri'
+        ? "tipe_pembayar = 'santri' AND santri_id = ?"
+        : "tipe_pembayar <> 'santri' AND LOWER(TRIM(nama_pembayar)) = LOWER(TRIM(?))";
+      const payerValue = tipePembayar === 'santri' ? santriId : namaPembayar;
+      const paidRows = await rowsFrom(
+        conn,
+        `SELECT COALESCE(SUM(nominal), 0) AS total_dibayar
+         FROM iuran_pembayaran
+         WHERE iuran_id = ? AND ${payerCondition}
+         ${periodeConditions.length ? `AND ${periodeConditions.join(' AND ')}` : ''}`,
+        [iuranId, payerValue, ...periodeParams]
+      );
+      const sudahDibayar = Number(paidRows[0]?.total_dibayar || 0);
+      const nominalDefault = Number(master[0].nominal_default || 0);
+      if (nominalDefault > 0) {
+        const sisa = Math.max(0, nominalDefault - sudahDibayar);
+        if (sisa <= 0) throw badRequest('Iuran untuk periode ini sudah lunas');
+        if (nominal > sisa) {
+          throw badRequest(`Pembayaran melebihi sisa tagihan iuran (sisa Rp ${sisa.toLocaleString('id-ID')})`);
+        }
       }
 
       const id = newId('iur');
