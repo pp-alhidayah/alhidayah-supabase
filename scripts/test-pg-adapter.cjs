@@ -2,13 +2,16 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const ts = require('typescript');
+const esbuild = require('esbuild');
 
 const sourcePath = path.join(__dirname, '..', 'server', 'src', 'db.ts');
 const source = fs.readFileSync(sourcePath, 'utf8');
-const compiled = ts.transpileModule(source, {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
-}).outputText;
+const compiled = esbuild.transformSync(source, {
+  loader: 'ts',
+  format: 'cjs',
+  target: 'es2022',
+  platform: 'node',
+}).code;
 
 const calls = [];
 let released = false;
