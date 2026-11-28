@@ -14,6 +14,7 @@ export interface CrudOptions {
   filterFields?: string[];
   orderBy?: string;
   hasUpdatedAt?: boolean;
+  hasCreatedAt?: boolean;
   auditModul?: ActivityInput['modul'];
   /** Role yang boleh menulis; default semua peran terautentikasi. */
   writeRoles?: Role[];
@@ -90,9 +91,13 @@ export function crudRouter(options: CrudOptions): Router {
       const expressions = columns.map(() => '?');
       // Tabel dengan updated_at juga mengisi created_at saat data baru dibuat.
       // Timestamp dibuat di server, bukan bergantung pada payload dari browser.
+      if (options.hasCreatedAt || options.hasUpdatedAt) {
+        columns.push('created_at');
+        expressions.push('NOW()');
+      }
       if (options.hasUpdatedAt) {
-        columns.push('created_at', 'updated_at');
-        expressions.push('NOW()', 'NOW()');
+        columns.push('updated_at');
+        expressions.push('NOW()');
       }
 
       await execute(
